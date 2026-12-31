@@ -14,7 +14,6 @@ SCRIPT = Path(__file__).resolve().parent.parent / "bazzite" / "try-lighting.sh"
 # `printf "driver source" | sha256sum`, in place of the real driver's
 SOURCE_SHA256 = "123b0df7e29b697197d61eddaadfa68039c2b02bd159c066104166f7cb17c950"
 
-# Each fake records its call. insmod creates the zones the real driver would, rmmod removes them.
 FAKES = {
     "curl": """
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
@@ -29,22 +28,25 @@ for z in ${FAKE_ZONES-left center right wasd}; do
     mkdir -p "$d"
     echo "${FAKE_INDEX:-red green blue}" > "$d/multi_index"
     echo "10 20 30" > "$d/multi_intensity"
-    echo 200 > "$d/brightness"
+    echo "${FAKE_BRIGHTNESS:-200}" > "$d/brightness"
     echo 255 > "$d/max_brightness"
 done
 [ -z "${FAKE_NEW_PROFILE:-}" ] || echo "$FAKE_NEW_PROFILE" > "$OMEN_ROOT/sys/firmware/acpi/platform_profile"
 """,
     # The real driver takes its zones with it, so keep a copy of how they were left.
-    "rmmod": 'mv "$OMEN_ROOT"/sys/class/leds "$OMEN_ROOT"/leds-at-unload; mkdir "$OMEN_ROOT"/sys/class/leds',
+    "rmmod": '[ -z "${FAKE_STUCK:-}" ] || exit 1\nrm -f "$OMEN_ROOT"/${FAKE_LOST_FAN:-none}\nmv "$OMEN_ROOT"/sys/class/leds "$OMEN_ROOT"/leds-at-unload; mkdir "$OMEN_ROOT"/sys/class/leds',
     # Stands in for the pause while a colour is showing: records what is on the keyboard.
     "sleep": """
 [ -n "$(ls "$OMEN_ROOT"/sys/class/leds)" ] || exit 0
 for z in "$OMEN_ROOT"/sys/class/leds/*; do
-    echo "${z##*-}=$(cat "$z/multi_intensity")" >> "$OMEN_ROOT/shown"
+    echo "${z##*-}=$(cat "$z/multi_intensity")@$(cat "$z/brightness")" >> "$OMEN_ROOT/shown"
 done
 if [ -n "${FAKE_INTERRUPT:-}" ]; then kill -INT $PPID; fi
 """,
-    "dmesg": "echo 'hp-omen-extra: registered 4 keyboard RGB zone(s)'",
+    "dmesg": """
+echo 'hp-omen-extra hp-omen-extra: RGB companion driver loaded'
+[ ! -d "$OMEN_ROOT/leds-at-unload" ] || echo 'hp_omen_extra: RGB companion driver unloaded'
+""",
 }
 
 
@@ -114,23 +116,22 @@ class TryLightingTest(unittest.TestCase):
         shown = self.read("shown").splitlines()
         for zone in ("left", "center", "right", "wasd"):
             seen = [line for line in shown if line.startswith(f"{zone}=")]
-            colours = [line.split("=")[1] for line in seen]
-            order = [c for c in colours if c in ("255 0 0", "0 255 0", "0 0 255")]
-            self.assertEqual(order, ["255 0 0", "0 255 0", "0 0 255"], zone)
+            order = [line.split("=")[1] for line in seen if "255 " in line or " 255@" in line]
+            self.assertEqual(order, ["255 0 0@255", "0 255 0@255", "0 0 255@255"], zone)
             self.assertIn(zone, result.stdout)
 
 
     def test_colours_follow_the_channel_order_of_the_zone(self) -> None:
         result = self.run_script(FAKE_INDEX="blue green red", FAKE_ZONES="left")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.read("shown").splitlines()[:3], ["left=0 0 255", "left=0 255 0", "left=255 0 0"])
+        self.assertEqual(self.read("shown").splitlines()[:3], ["left=0 0 255@255", "left=0 255 0@255", "left=255 0 0@255"])
 
 
     def assert_put_back(self) -> None:
         for zone in ("left", "center", "right", "wasd"):
-            left = f"leds-at-unload/hp::kbd_zoned_backlight-{zone}"
-            self.assertEqual(self.read(f"{left}/multi_intensity").strip(), "10 20 30", zone)
-            self.assertEqual(self.read(f"{left}/brightness").strip(), "200", zone)
+            at_unload = f"leds-at-unload/hp::kbd_zoned_backlight-{zone}"
+            self.assertEqual(self.read(f"{at_unload}/multi_intensity").strip(), "10 20 30", zone)
+            self.assertEqual(self.read(f"{at_unload}/brightness").strip(), "200", zone)
         self.assertIn("rmmod hp_omen_extra", self.read("calls"))
         self.assertEqual(list(self.tmp.iterdir()), [])
 
@@ -156,7 +157,7 @@ class TryLightingTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no keyboard zones", result.stderr)
         self.assertIn("rmmod hp_omen_extra", self.read("calls"))
-        self.assertIn("registered 4 keyboard RGB zone(s)", result.stdout)
+        self.assertIn("RGB companion driver loaded", result.stdout)
 
     def test_it_says_when_fans_and_profile_are_unaffected(self) -> None:
         result = self.run_script()
@@ -167,6 +168,31 @@ class TryLightingTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("balanced", result.stderr)
         self.assertIn("cool", result.stderr)
+    def test_colours_come_back_when_the_lights_were_off(self) -> None:
+        # The driver drops colours written while every zone is off, so they have to be sent with the lights on.
+        result = self.run_script(FAKE_BRIGHTNESS="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("left=10 20 30@255", self.read("shown").splitlines())
+        self.assertEqual(self.read("leds-at-unload/hp::kbd_zoned_backlight-left/brightness").strip(), "0")
+
+    def test_it_shows_what_the_driver_logged_until_it_was_unloaded(self) -> None:
+        self.assertIn("RGB companion driver unloaded", self.run_script().stdout)
+
+    def test_it_fails_when_a_fan_stops_reading(self) -> None:
+        result = self.run_script(FAKE_LOST_FAN="sys/class/hwmon/hwmon7/fan1_input")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fan", result.stderr)
+
+    def test_it_fails_when_the_driver_does_not_unload(self) -> None:
+        result = self.run_script(FAKE_STUCK="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restart", result.stderr)
+
+    def test_a_failed_build_loads_nothing(self) -> None:
+        result = self.run_script(FAKE_MAKE_EXIT="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("didn't build", result.stderr)
+        self.assertNotIn("insmod", self.read("calls"))
 
 
 if __name__ == "__main__":

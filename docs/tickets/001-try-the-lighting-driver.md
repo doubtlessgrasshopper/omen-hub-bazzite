@@ -11,7 +11,8 @@ loaded there. Loading it queries the firmware at once. If it doesn't work, the r
 
 1. Checks the board is 88D1, and that no keyboard zones exist already.
 2. Downloads `hp-omen-extra.c` at the pinned commit, checks its SHA-256
-   (`6f5b560407863ee656c5b4740081cf01b5f02c07c71730a5c67aee516bbda6ef`), and builds it in a temporary folder.
+   (`6f5b560407863ee656c5b4740081cf01b5f02c07c71730a5c67aee516bbda6ef`), and builds it in a temporary folder. One line is added so that
+   unloading can't overwrite the restored colours (found in review).
 3. Loads the module, saves the current colours, and shows each zone in turn in red, green and blue.
 4. Puts the colours back, unloads the module, and prints the kernel's messages from it.
 5. Checks that fan speeds and the power profile still read as before.
