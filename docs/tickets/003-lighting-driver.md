@@ -37,4 +37,5 @@ development branch.
 ## Risks
 
 - The module hasn't been tried on this laptop. Step 4 comes first, and a reboot undoes it.
-- It needs headers that match Bazzite's kernel. If they can't be had after an update, lighting waits until they can.
+- It is rebuilt after each kernel update. Bazzite's image includes matching kernel headers and a compiler (checked on the laptop, 2026-12-31).
+- The laptop has Secure Boot off. With it on, the module would also need signing, which this ticket doesn't cover.
