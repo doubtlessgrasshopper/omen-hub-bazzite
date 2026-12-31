@@ -1,0 +1,43 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 40
+    steps:
+      - name: Install build tools
+        run: >
+          dnf install -y git gcc cargo rust pkgconf-pkg-config gtk4-devel libadwaita-devel systemd-devel
+          glib2-devel python3 util-linux procps-ng dbus-daemon xorg-x11-server-Xvfb xwininfo
+      - uses: actions/checkout@v7
+      - name: Build the archive
+        run: bazzite/build.sh
+      - name: Test
+        run: python3 -m unittest discover -s tests -v
+      - name: Run OMEN Space's own tests
+        run: cargo test --workspace --locked
+        working-directory: build/omen-space
+      - name: Start the app on a virtual display
+        run: |
+          tar -C /tmp -xzf dist/omen-space-bazzite.tar.gz
+          cp -r /tmp/omen-space-bazzite/usr/. /usr/
+          Xvfb :9 -screen 0 1600x1000x24 &
+          sleep 2
+          export DISPLAY=:9 GDK_BACKEND=x11 GSK_RENDERER=cairo
+          dbus-run-session -- omen-gui &
+          sleep 15
+          xwininfo -root -tree | tee /tmp/windows
+          grep -qi omen /tmp/windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omen-space-bazzite
+          path: dist/omen-space-bazzite.tar.gz
