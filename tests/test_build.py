@@ -64,6 +64,12 @@ class ArchiveTest(unittest.TestCase):
         ):
             self.assertIn(path, self.members)
 
+    def test_the_service_waits_for_the_driver_and_the_driver_unit_starts_it(self) -> None:
+        waits = self.text["usr/lib/systemd/system/omen-space-daemon.service.d/10-driver.conf"]
+        self.assertIn("After=omen-space-driver.service", waits)
+        # ExecStopPost runs whether or not the driver could be built.
+        self.assertRegex(self.text["omen-space-driver.service"], r"ExecStopPost=.*start --no-block omen-space-daemon.service")
+
     def test_everything_belongs_to_root(self) -> None:
         for name, member in self.members.items():
             self.assertEqual((member.uid, member.gid, member.mode & 0o022), (0, 0, 0), name)

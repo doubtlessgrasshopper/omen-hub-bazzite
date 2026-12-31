@@ -9,6 +9,7 @@
   - starts OMEN Space's tray icon at login, with a file in `/etc/xdg/autostart`;
   - adds `/etc/systemd/system/omen-space-driver.service`, which runs at boot before the OMEN Space service. It builds the driver if this
     kernel doesn't have one yet, then loads it. If the kernel already exposes the keyboard zones, it does nothing;
+  - notes in `/var/lib/omen-space-package` what uninstalling has to put back;
   - creates the `omen-hw` group and starts the services.
 - If the driver can't be built, the app still starts, without lighting.
 - Running a newer archive's `install.sh` updates it. OMEN Space's settings are kept.

@@ -12,6 +12,9 @@ extension="$extensions/omen-space"
 service="$ROOT/etc/systemd/system/omen-space-driver.service"
 tray="$ROOT/etc/xdg/autostart/omenspace-tray.desktop"
 settings="$ROOT/etc/omen-space"
+hwdb="$ROOT/etc/udev/hwdb.bin"
+# What uninstalling needs to know about the time before the first install.
+package="$ROOT/var/lib/omen-space-package"
 
 die() {
     echo "Stopped: $*" >&2
@@ -20,9 +23,10 @@ die() {
 
 # The extension has to be off before its files change: replacing them underneath a live overlay is undefined.
 turn_off() {
+    # The app and its tray icon wake the service whenever they need it, so they have to go first.
+    pkill -x 'omen-(gui|tray|overlay)' || true
     systemctl stop omen-space-driver.service omen-space-daemon.service 2> /dev/null || true
     rmmod hp_omen_extra 2> /dev/null || true
-    pkill -x 'omen-(gui|tray|overlay)' || true
     systemd-sysext unmerge
     rm -rf "$extension"
 }
@@ -39,14 +43,26 @@ tell_the_system() {
 
 install_it() {
     [[ -d "$here/usr" ]] || die "run install.sh from the unpacked archive."
-    turn_off
 
-    mkdir -p "$extension" "$settings"
-    cp -r "$here/usr" "$extension/"
+    if [[ ! -d "$package" ]]; then
+        mkdir -p "$package"
+        systemctl is-enabled --quiet systemd-sysext.service || touch "$package/turned-on-extensions"
+        [[ -e "$hwdb" ]] || touch "$package/no-keyboard-table"
+    fi
+
+    # Everything that can fail easily, such as a full disk, happens before the old version is touched.
+    local new="$package/new"
+    rm -rf "$new"
+    mkdir -p "$new"
+    cp -r "$here/usr" "$new/"
     # Everything an extension shows in /usr keeps its own SELinux label, so give each file the one it would have there.
     if [[ -n "$ROOT" || -e /sys/fs/selinux/enforce ]]; then
-        setfiles -r "$extension" /etc/selinux/targeted/contexts/files/file_contexts "$extension"
+        setfiles -r "$new" /etc/selinux/targeted/contexts/files/file_contexts "$new"
     fi
+
+    turn_off
+    mkdir -p "$extensions" "$settings"
+    mv "$new" "$extension"
     systemctl enable systemd-sysext.service
     systemctl restart systemd-sysext.service
 
@@ -65,7 +81,11 @@ DESKTOP
 
     echo "Building the lighting driver. This can take a minute..."
     systemctl enable omen-space-driver.service
-    if systemctl restart omen-space-driver.service; then
+    local lighting=yes
+    systemctl restart omen-space-driver.service || lighting=
+    systemctl start omen-space-daemon.service ||
+        die "OMEN Space's service didn't start. The reason is in: journalctl -b -u omen-space-daemon"
+    if [[ -n "$lighting" ]]; then
         echo "OMEN Space is installed. Open OMEN SPACE from the application menu."
     else
         echo "OMEN Space is installed, but without keyboard lighting. The reason is in: journalctl -b -u omen-space-driver"
@@ -75,10 +95,24 @@ DESKTOP
 uninstall_it() {
     systemctl disable omen-space-driver.service 2> /dev/null || true
     turn_off
-    rmdir --ignore-fail-on-non-empty "$extensions"
+    if [[ -d "$extensions" ]]; then
+        rmdir --ignore-fail-on-non-empty "$extensions"
+    fi
     # Brings back any other extensions.
     systemctl restart systemd-sysext.service
-    rm -rf "$service" "$tray" "$settings" "$ROOT/var/lib/omen-space-daemon" "$ROOT/var/lib/omen-space-driver"
+    if [[ -e "$package/turned-on-extensions" && ! -d "$extensions" ]]; then
+        systemctl disable systemd-sysext.service
+    fi
+
+    # OMEN Space adds its key fixes to the system's keyboard table.
+    rm -f "$ROOT/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb"
+    if [[ -e "$package/no-keyboard-table" ]]; then
+        rm -f "$hwdb"
+    elif [[ -e "$hwdb" ]]; then
+        systemd-hwdb update
+    fi
+
+    rm -rf "$service" "$tray" "$settings" "$package" "$ROOT/var/lib/omen-space-daemon" "$ROOT/var/lib/omen-space-driver"
     groupdel omen-hw 2> /dev/null || true
     tell_the_system
     echo "OMEN Space is removed."

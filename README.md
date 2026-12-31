@@ -8,7 +8,9 @@ shows temperatures, speeds and usage.
 
 ## Install or update
 
-Get `omen-space-bazzite.tar.gz`, then in a normal terminal, not in a container:
+Get `omen-space-bazzite.tar.gz` from the latest run of the
+[Build workflow](https://github.com/doubtlessgrasshopper/omen-hub-bazzite/actions/workflows/build.yml). GitHub wraps it in a zip file, so unzip
+it first. Then in a normal terminal, not in a container:
 
 ```bash
 tar -xzf omen-space-bazzite.tar.gz
@@ -28,7 +30,7 @@ This also removes OMEN Space's settings.
 ## Good to know
 
 - **After a Bazzite update**, the first start builds the lighting driver again for the new kernel. That takes up to a minute in the background.
-- **If the lights don't work**, `journalctl -b -u omen-space-driver` says why. Everything else keeps working without them.
+- **If the lights don't work**, `journalctl -b -u omen-space-driver` usually says why. Everything else keeps working without them.
 - **Secure Boot** has to be off for the lighting driver, because it isn't signed.
 - **Custom fan curves and switching the graphics card** aren't available. They need OMEN Space's replacement for the kernel's HP driver, which
   this package leaves out.

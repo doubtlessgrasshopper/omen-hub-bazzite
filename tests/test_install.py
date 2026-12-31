@@ -13,9 +13,16 @@ BAZZITE = Path(__file__).resolve().parent.parent / "bazzite"
 LEDS = "sys/class/leds"
 
 FAKES = {
-    "systemctl": "",
-    "systemd-sysext": "",
-    "setfiles": "",
+    "systemctl": '''
+case "$*" in
+    "is-enabled --quiet systemd-sysext.service") [ -n "${FAKE_SYSEXT_ENABLED:-}" ] ;;
+    "restart omen-space-driver.service") [ -z "${FAKE_DRIVER_FAILS:-}" ] ;;
+    "start omen-space-daemon.service") [ -z "${FAKE_DAEMON_FAILS:-}" ] ;;
+esac
+''',
+    "systemd-sysext": 'ls "$OMEN_ROOT/var/lib/extensions/omen-space/usr/bin" > "$OMEN_ROOT/../at-unmerge" 2>&1 || true',
+    "setfiles": '[ -z "${FAKE_LABELS_FAIL:-}" ]',
+    "systemd-hwdb": "",
     "chcon": "",
     "systemd-sysusers": "",
     "groupdel": "",
@@ -106,7 +113,7 @@ class DriverTest(ScratchRoot):
     def test_a_kernel_with_its_own_lighting_gets_no_driver(self) -> None:
         (self.root / LEDS / "hp::kbd_zoned_backlight-left").mkdir()
         self.assertEqual(self.load().returncode, 0)
-        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.built() or self.loaded())
 
     def test_a_failed_build_is_explained_and_tried_again(self) -> None:
         result = self.load(FAKE_BUILD_FAILS="1")
@@ -144,7 +151,7 @@ class InstallTest(ScratchRoot):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    def test_it_adds_only_the_extension_the_service_and_the_tray(self) -> None:
+    def test_it_adds_files_only_in_the_agreed_places(self) -> None:
         self.install()
         self.assertEqual(
             self.files() - self.before,
@@ -153,6 +160,8 @@ class InstallTest(ScratchRoot):
                 "var/lib/extensions/omen-space/usr/lib/sysusers.d/omen-space.conf",
                 "etc/systemd/system/omen-space-driver.service",
                 "etc/xdg/autostart/omenspace-tray.desktop",
+                "var/lib/omen-space-package/turned-on-extensions",
+                "var/lib/omen-space-package/no-keyboard-table",
             },
         )
         # OMEN Space's service refuses to start without its settings folder.
@@ -164,21 +173,38 @@ class InstallTest(ScratchRoot):
         (self.root / "etc/omen-space/rgb.json").write_text("my colours")
         (self.archive / "usr/bin/omen-old").unlink()
         self.ship("usr/bin/omen-gui", "gui 2")
+        self.log.unlink()
         self.install()
         installed = self.root / "var/lib/extensions/omen-space/usr/bin"
         self.assertEqual([p.name for p in installed.iterdir()], ["omen-gui"])
         self.assertEqual((installed / "omen-gui").read_text(), "gui 2")
         self.assertEqual((self.root / "etc/omen-space/rgb.json").read_text(), "my colours")
-        self.assertTrue(any(call == "systemctl restart omen-space-driver.service" for call in self.calls()))
+        self.assertIn("systemctl restart omen-space-driver.service", self.calls())
 
     def test_files_are_replaced_only_while_the_extension_is_off(self) -> None:
         self.install()
+        self.ship("usr/bin/omen-gui-2", "")
+        self.log.unlink()
+        self.install()
+        self.assertEqual((self.root.parent / "at-unmerge").read_text().split(), ["omen-gui"])
         calls = self.calls()
-        off = calls.index("systemd-sysext unmerge")
-        label = next(i for i, call in enumerate(calls) if call.startswith("setfiles"))
-        on = calls.index("systemctl restart systemd-sysext.service")
-        self.assertLess(off, label)
-        self.assertLess(label, on)
+        self.assertLess(calls.index("systemd-sysext unmerge"), calls.index("systemctl restart systemd-sysext.service"))
+
+    def test_a_failure_while_preparing_keeps_the_old_version_running(self) -> None:
+        self.install()
+        self.ship("usr/bin/omen-gui", "gui 2")
+        self.log.unlink()
+        result = self.run_bash(str(self.archive / "install.sh"), FAKE_LABELS_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / "var/lib/extensions/omen-space/usr/bin/omen-gui").read_text(), "gui 1")
+        self.assertNotIn("systemd-sysext unmerge", self.calls())
+
+    def test_programs_that_wake_the_service_are_closed_before_it_is_stopped(self) -> None:
+        self.install()
+        calls = self.calls()
+        closed = next(i for i, call in enumerate(calls) if call.startswith("pkill"))
+        stopped = next(i for i, call in enumerate(calls) if call.startswith("systemctl stop"))
+        self.assertLess(closed, stopped)
 
     def test_uninstalling_leaves_the_system_as_it_was(self) -> None:
         everything = {str(p) for p in self.root.rglob("*")}
@@ -197,9 +223,46 @@ class InstallTest(ScratchRoot):
         self.assertEqual(self.calls(), [])
 
     def test_a_failed_driver_is_reported_but_does_not_stop_the_install(self) -> None:
-        tool = self.bin / "systemctl"
-        tool.write_text('#!/bin/bash\n[ "$*" != "restart omen-space-driver.service" ]\n')
-        self.assertIn("without keyboard lighting", self.install().stdout)
+        self.assertIn("without keyboard lighting", self.install(FAKE_DRIVER_FAILS="1").stdout)
+        self.assertIn("systemctl start omen-space-daemon.service", self.calls())
+
+    def test_a_service_that_does_not_start_is_an_error(self) -> None:
+        result = self.run_bash(str(self.archive / "install.sh"), FAKE_DAEMON_FAILS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("omen-space-daemon", result.stderr)
+
+    def test_uninstalling_works_when_nothing_is_installed(self) -> None:
+        self.install("--uninstall")
+        self.assertEqual(self.files(), self.before)
+        self.assertIn("systemctl restart systemd-sysext.service", self.calls())
+
+    def test_uninstalling_removes_the_keyboard_table_omen_space_made(self) -> None:
+        self.install()
+        fixes = self.root / "etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb"
+        fixes.parent.mkdir(parents=True)
+        fixes.write_text("")
+        (self.root / "etc/udev/hwdb.bin").write_text("")
+        self.install("--uninstall")
+        self.assertEqual(self.files(), self.before)
+
+    def test_uninstalling_keeps_a_keyboard_table_that_was_there_before(self) -> None:
+        (self.root / "etc/udev").mkdir()
+        (self.root / "etc/udev/hwdb.bin").write_text("")
+        self.install()
+        self.install("--uninstall")
+        self.assertIn("etc/udev/hwdb.bin", self.files())
+        self.assertIn("systemd-hwdb update", self.calls())
+
+    def test_uninstalling_turns_extensions_off_only_if_installing_turned_them_on(self) -> None:
+        off = "systemctl disable systemd-sysext.service"
+        self.install(FAKE_SYSEXT_ENABLED="1")
+        self.install("--uninstall", FAKE_SYSEXT_ENABLED="1")
+        self.assertNotIn(off, self.calls())
+        self.install()
+        # Updating must not forget how it was before the first install.
+        self.install(FAKE_SYSEXT_ENABLED="1")
+        self.install("--uninstall", FAKE_SYSEXT_ENABLED="1")
+        self.assertIn(off, self.calls())
 
 
 if __name__ == "__main__":
