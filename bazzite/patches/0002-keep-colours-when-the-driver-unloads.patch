@@ -1,0 +1,16 @@
+diff --git a/driver/hp-omen-extra.c b/driver/hp-omen-extra.c
+index b3462f7..d5275aa 100644
+--- a/driver/hp-omen-extra.c
++++ b/driver/hp-omen-extra.c
+@@ -754,6 +754,11 @@ static void hp_omen_rgb_remove(struct hp_omen_rgb *rgb)
+ 	if (!rgb->initialized)
+ 		return;
+ 
++	/*
++	 * Unregistering switches each LED off. Without this, that could still be
++	 * flushed to the firmware and overwrite the colours the user had set.
++	 */
++	rgb->suspended = true;
+ 	for (i = 0; i < rgb->registered; i++)
+ 		devm_led_classdev_multicolor_unregister(&rgb->pdev->dev,
+ 							&rgb->zones[i].mc);

@@ -1,0 +1,57 @@
+diff --git a/src/omen-types/src/package.rs b/src/omen-types/src/package.rs
+index 07da7ed..60076a6 100644
+--- a/src/omen-types/src/package.rs
++++ b/src/omen-types/src/package.rs
+@@ -10,6 +10,10 @@ pub const PACMAN_LOCAL_DB: &str = "/var/lib/pacman/local";
+ /// A file every OMEN Space install has, as pacman lists it (no leading `/`).
+ pub const DAEMON_PACKAGE_PATH: &str = "usr/libexec/omen-space/omen-space-daemon";
+ 
++/// Names the package on systems without a package database entry for it, such
++/// as a systemd system extension on an image-based distribution.
++pub const PACKAGE_FILE: &str = "usr/share/omen-space/package";
++
+ /// Slack for clock and filesystem timestamp differences, in seconds.
+ const MTIME_SLACK_SECS: u64 = 120;
+ 
+@@ -27,6 +31,9 @@ pub fn installed_package() -> Option<String> {
+ /// which is before the package's install date. A copy made later is newer.
+ /// So the package only counts if the binary isn't newer than its install.
+ pub fn installed_package_in(db: &Path, root: &Path) -> Option<String> {
++    if let Ok(name) = std::fs::read_to_string(root.join(PACKAGE_FILE)) {
++        return Some(name.trim().to_string()).filter(|n| !n.is_empty());
++    }
+     let (name, installed_at) = package_owning(db, DAEMON_PACKAGE_PATH)?;
+     let mtime = std::fs::metadata(root.join(DAEMON_PACKAGE_PATH))
+         .ok()?
+@@ -73,7 +80,9 @@ pub fn package_owning(db: &Path, path: &str) -> Option<(String, u64)> {
+ /// AUR helper command that updates `package`. VCS packages (`*-git`) are
+ /// only rebuilt with `--devel`.
+ pub fn update_command(package: &str) -> &'static str {
+-    if package.ends_with("-git") {
++    if package == "omen-space-bazzite" {
++        "sudo ./install.sh from a newer omen-space-bazzite archive"
++    } else if package.ends_with("-git") {
+         "yay -Syu --devel"
+     } else {
+         "yay -Syu"
+@@ -186,6 +195,20 @@ mod tests {
+         assert_eq!(installed_package_in(&db, &root), None);
+     }
+ 
++    #[test]
++    fn an_image_based_install_names_its_package_in_a_file() {
++        let (_d, db) = db();
++        let (_r, root) = root_with_daemon(1_500);
++        let marker = root.join(PACKAGE_FILE);
++        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
++        std::fs::write(&marker, "omen-space-bazzite\n").unwrap();
++        assert_eq!(
++            installed_package_in(&db, &root).as_deref(),
++            Some("omen-space-bazzite")
++        );
++        assert!(!update_command("omen-space-bazzite").contains("yay"));
++    }
++
+     #[test]
+     fn no_package_for_a_setup_sh_install() {
+         let (_d, db) = db();
