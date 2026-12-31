@@ -22,7 +22,7 @@
 
 ## Acceptance criteria
 
-1. The archive has the daemon, GUI, tray, overlay and CLI at the paths OMEN Space expects, and nothing outside `usr/`, `driver/` and the installer.
+1. The archive has the daemon, GUI, tray, overlay and CLI at the paths OMEN Space expects, and nothing outside `usr/` and the installer's own files.
 2. It has no `setup.sh` and no replacement `hp-wmi`.
 3. The patched app reports that it is installed from a package. OMEN Space's own tests pass.
 4. The GUI starts on a virtual display in Fedora 45.

@@ -1,0 +1,16 @@
+[Unit]
+Description=Keyboard lighting driver for OMEN Space
+# OMEN Space itself is an extension, so it only exists once extensions are active.
+After=systemd-sysext.service
+ConditionPathExists=/usr/libexec/omen-space/omen-space-driver
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/omen-space/omen-space-driver
+# OMEN Space looks for the lights when it starts, so it starts after the driver. It starts without lighting if the driver
+# failed. It can't be enabled in the usual way: systemd plans the boot before the extension with its service is active.
+ExecStopPost=/usr/bin/systemctl start --no-block omen-space-daemon.service
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

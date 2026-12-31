@@ -25,6 +25,8 @@ class ArchiveTest(unittest.TestCase):
     def test_programs_are_where_omen_space_expects_them(self) -> None:
         for path in (
             "usr/libexec/omen-space/omen-space-daemon",
+            "usr/libexec/omen-space/omen-space-driver",
+            "install.sh",
             "usr/bin/omen-gui",
             "usr/bin/omen-tray",
             "usr/bin/omen-overlay",
@@ -33,14 +35,14 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(self.members[path].mode & 0o777, 0o755, path)
 
     def test_nothing_is_outside_the_agreed_places(self) -> None:
-        allowed = {"usr", "driver", "install.sh", "omen-space-driver.sh", "omen-space-driver.service", "LICENSE", "SOURCE"}
+        allowed = {"usr", "install.sh", "omen-space-driver.service", "LICENSE", "SOURCE"}
         self.assertEqual({name.split("/")[0] for name in self.members} - allowed, set())
 
     def test_upstream_installer_and_hp_wmi_are_left_out(self) -> None:
         names = {Path(name).name for name in self.members}
         self.assertNotIn("setup.sh", names)
         self.assertNotIn("hp-wmi.c", names)
-        self.assertIn("driver/hp-omen-extra.c", self.members)
+        self.assertIn("usr/share/omen-space/driver/hp-omen-extra.c", self.members)
 
     def test_it_is_an_extension_for_any_release_and_names_its_package(self) -> None:
         release = self.text["usr/lib/extension-release.d/extension-release.omen-space"]

@@ -4,7 +4,9 @@
 
 - `sudo ./install.sh` from the unpacked archive:
   - puts the extension in `/var/lib/extensions/omen-space`, with the SELinux labels its files would have under `/usr`, and turns it on;
-  - puts the driver source in `/var/lib/omen-space-driver`;
+  - keeps the driver's source and script inside the extension, so that they get labels SELinux accepts, and built drivers in
+    `/var/lib/omen-space-driver`;
+  - starts OMEN Space's tray icon at login, with a file in `/etc/xdg/autostart`;
   - adds `/etc/systemd/system/omen-space-driver.service`, which runs at boot before the OMEN Space service. It builds the driver if this
     kernel doesn't have one yet, then loads it. If the kernel already exposes the keyboard zones, it does nothing;
   - creates the `omen-hw` group and starts the services.

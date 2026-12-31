@@ -48,8 +48,10 @@ echo omen-space-bazzite > "$out/usr/share/omen-space/package"
 mkdir -p "$out/usr/lib/extension-release.d"
 printf 'ID=_any\nEXTENSION_RELOAD_MANAGER=1\n' > "$out/usr/lib/extension-release.d/extension-release.omen-space"
 
-put 644 driver "$src/driver/hp-omen-extra.c"
-put 644 . "$src/LICENSE"
+put 644 usr/share/omen-space/driver "$src/driver/hp-omen-extra.c"
+install -m 755 "$here/omen-space-driver.sh" "$out/usr/libexec/omen-space/omen-space-driver"
+put 755 . "$here/install.sh"
+put 644 . "$here/omen-space-driver.service" "$src/LICENSE"
 echo "OMEN Space $VERSION, $REPO/tree/$COMMIT, with the patches in bazzite/patches of this package's repository." > "$out/SOURCE"
 
 chmod -R u=rwX,go=rX "$out"
